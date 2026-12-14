@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>⚙️ Admin Panel</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    background: #0f0f0f;
+    color: #fff;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+  }
+  .container {
+    width: 100%;
+    max-width: 500px;
+    background: #1a1a1a;
+    border-radius: 16px;
+    padding: 28px;
+    border: 1px solid #333;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  }
+  h1 { font-size: 22px; color: #4CAF50; margin-bottom: 8px; text-align: center; }
+  .subtitle { text-align: center; color: #888; font-size: 13px; margin-bottom: 24px; }
+  .hint {
+    font-size: 12px; color: #4CAF50; background: #4CAF5015;
+    padding: 10px; border-radius: 8px; margin-bottom: 20px;
+    text-align: center; border: 1px dashed #4CAF50;
+  }
+  .upload-btn {
+    display: block; width: 100%; padding: 16px; margin-bottom: 14px;
+    border: 2px dashed #4CAF50; border-radius: 12px; background: transparent;
+    color: #4CAF50; font-size: 16px; font-weight: 600; cursor: pointer;
+    transition: 0.2s;
+  }
+  .upload-btn:hover { background: #4CAF5020; transform: translateY(-2px); }
+  .upload-btn.video { border-color: #2196F3; color: #2196F3; }
+  .upload-btn.video:hover { background: #2196F320; }
+  #status {
+    margin-top: 16px; padding: 12px; border-radius: 10px;
+    text-align: center; font-size: 14px; display: none; font-weight: 500;
+  }
+  #status.success { display: block; background: #4CAF50; color: #000; }
+  #status.error { display: block; background: #e53935; color: #fff; }
+  #status.loading { display: block; background: #FFC107; color: #000; }
+  .stats {
+    margin-top: 16px; padding: 14px; background: #2a2a2a;
+    border-radius: 10px; text-align: center; font-size: 13px; color: #aaa;
+  }
+  .stats strong { color: #4CAF50; font-size: 18px; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>⚙️ Admin Panel</h1>
+  <p class="subtitle">ፎቶዎችን እና ቪዲዮዎችን ይጫኑ</p>
+  <div class="hint">💡 ብዙ ፋይሎችን በአንድ ጊዜ መምረጥ ይችላሉ</div>
+
+  <input type="file" id="imageInput" accept="image/*" multiple hidden />
+  <input type="file" id="videoInput" accept="video/*" multiple hidden />
+
+  <button class="upload-btn" onclick="document.getElementById('imageInput').click()">
+    📷 ፎቶዎች ጫን
+  </button>
+  <button class="upload-btn video" onclick="document.getElementById('videoInput').click()">
+    🎥 ቪዲዮዎች ጫን
+  </button>
+
+  <div id="status"></div>
+  <div class="stats">
+    በአጠቃላይ የተጫኑ፡ <strong id="totalCount">0</strong> ፋይሎች
+  </div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+  import { getStorage, ref, uploadBytes, getDownloadURL }
+    from "https://www.gstatic.com/firebasejs/10.7.1/firebase-storage.js";
+  // 🔄 ለውጥ፡ firebase-firestore.js ተጠቅሟል
+  import { getFirestore, collection, addDoc, onSnapshot, serverTimestamp }
+    from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+  // 🔴 የራስዎን Firebase config ያስገቡ!
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    projectId: "YOUR_PROJECT",
+    storageBucket: "YOUR_PROJECT.appspot.com",
+    messagingSenderId: "YOUR_SENDER_ID",
+    appId: "YOUR_APP_ID"
+  };
+
+  const app = initializeApp(firebaseConfig);
+  const storage = getStorage(app);
+  const db = getFirestore(app); // 🔄 Firestore ተጠቅሟል
+
+  const statusEl = document.getElementById('status');
+  const totalCountEl = document.getElementById('totalCount');
+
+  function showStatus(msg, type) {
+    statusEl.textContent = msg;
+    statusEl.className = type;
+  }
+  function clearStatus(delay = 5000) {
+    setTimeout(() => { statusEl.className = ''; statusEl.textContent = ''; }, delay);
+  }
+
+  // 🔄 ቆጣሪ (Firestore onSnapshot)
+  onSnapshot(collection(db, 'media_feed'), (snap) => {
+    totalCountEl.textContent = snap.size;
+  });
+
+  // 🔄 ብዙ ፋይሎችን የሚጭን (Firestore ስሪት)
+  async function uploadMultiple(files, type) {
+    const fileArray = Array.from(files);
+    if (fileArray.length === 0) return;
+
+    let success = 0, failed = 0;
+
+    for (let i = 0; i < fileArray.length; i++) {
+      const file = fileArray[i];
+      showStatus(`⏳ በመጫን ላይ... (${i + 1}/${fileArray.length})`, 'loading');
+
+      try {
+        const storageRef = ref(storage, `uploads/${Date.now()}_${i}_${file.name}`);
+        await uploadBytes(storageRef, file);
+        const url = await getDownloadURL(storageRef);
+
+        // 🔄 Firestore: collection().addDoc()
+        await addDoc(collection(db, 'media_feed'), {
+          url,
+          type,
+          filename: file.name,
+          timestamp: serverTimestamp()
+        });
+        success++;
+      } catch (err) {
+        console.error(`❌ ${file.name}:`, err);
+        failed++;
+      }
+    }
+
+    if (failed === 0) {
+      showStatus(`✅ ${success} ፋይል(ዎች) ተጭነዋል!`, 'success');
+    } else {
+      showStatus(`⚠️ ${success} ተሳክቷል፣ ${failed} አልተሳካም`, 'error');
+    }
+    clearStatus(6000);
+  }
+
+  document.getElementById('imageInput').addEventListener('change', e => {
+    uploadMultiple(e.target.files, 'IMAGE');
+    e.target.value = '';
+  });
+  document.getElementById('videoInput').addEventListener('change', e => {
+    uploadMultiple(e.target.files, 'VIDEO');
+    e.target.value = '';
+  });
+</script>
+</body>
+</html>
